@@ -1,0 +1,77 @@
+admin:
+  address:
+    socket_address: { address: 0.0.0.0, port_value: 9901 }
+
+static_resources:
+  listeners:
+    - name: listener_http_to_grpc
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 10000 }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: ingress_http
+                http_filters:
+                  - name: envoy.filters.http.grpc_json_transcoder
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.grpc_json_transcoder.v3.GrpcJsonTranscoder
+
+                      # 1. Путь к дескриптору
+                      proto_descriptor: "/etc/envoy/user_profile_descriptor.pb"
+
+                      # 2. Имя сервиса из .proto
+                      services: ["UserProfileService"]
+
+                      print_options:
+                        add_whitespace: true
+                        always_print_primitive_fields: true
+                        preserve_proto_field_names: true
+
+                  # 3. Роутер
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+                route_config:
+                  name: local_route
+                  virtual_hosts:
+                    - name: backend
+                      domains: ["*"]
+                      routes:
+                        - match:
+                            prefix: "/"
+                          route:
+                            # 4. Имя кластера
+                            cluster: "user-service-cashpilot_cluster"
+                            timeout: 15s
+
+  clusters:
+    # 5. Определение кластера
+    - name: "user-service-cashpilot_cluster"
+      connect_timeout: 1s
+
+      # ----- ВОТ ИСПРАВЛЕНИЕ (ОТСТУПЫ) -----
+      # Эти поля должны быть на этом уровне
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      # ------------------------------------
+
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options: {} # Форсируем HTTP/2
+
+      load_assignment:
+        cluster_name: "user-service-cashpilot_cluster"
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      # Адрес хост-машины из Docker
+                      address: "host.docker.internal"
+                      # Порт вашего gRPC сервиса
+                      port_value: 9090
